@@ -3,6 +3,7 @@ import { createDemoApi, presets } from './demo.js';
 const byId = (id) => document.getElementById(id);
 const roomForm = byId('room-form');
 const connectionForm = byId('connection-form');
+const profileForm = byId('profile-form');
 const defaultMap = { id: 1, name: 'Bermuda' };
 const formatDetails = {
   '1x1': ['1x1', 1, 'Duelo'], '2x2': ['2x2', 2, 'Duplas'],
@@ -52,6 +53,7 @@ let inboxTimer;
 let inboxLoading = false;
 let inboxState;
 let demo;
+let profileBusy = false;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -300,6 +302,93 @@ function renderAccount(account) {
   byId('quota-hint').textContent = usage?.roomsRemaining === 0
     ? 'A conta atingiu a cota de salas. Consulte seu plano na Lobbito.'
     : 'A criação usa a cota de salas da sua conta Lobbito.';
+  renderProfileQuota(account?.profileUsage);
+}
+
+function renderProfileQuota(usage) {
+  let text = 'A consulta usa sua franquia de perfis da Lobbito.';
+  if (demo) text = 'Conecte sua chave para consultar perfis reais.';
+  else if (usage?.active === false) text = 'A consulta de perfis está indisponível para esta conta.';
+  else if (usage?.limit === null && usage?.remaining === null) text = 'Franquia de perfis ilimitada.';
+  else if (typeof usage?.remaining === 'number') {
+    text = usage.remaining === 1 ? '1 consulta de perfil restante.' : `${numberFormat.format(usage.remaining)} consultas de perfil restantes.`;
+  }
+  byId('profile-quota').textContent = text;
+}
+
+function renderProfile(profile) {
+  const guild = profile?.guild;
+  const formatCount = (value) => value == null ? null : numberFormat.format(value);
+  byId('profile-result').hidden = !profile;
+  byId('profile-nickname').textContent = profile ? (profile.nickname || 'Jogador') : '';
+  byId('profile-identity').textContent = profile ? `ID ${profile.uid} · ${profile.region}` : '';
+  rows('profile-account-details', profile ? [
+    ['Nível', formatCount(profile.level)],
+    ['Curtidas', formatCount(profile.likes)],
+    ['Pontos de ranque', formatCount(profile.rankingPoints)],
+  ] : []);
+  byId('profile-bio').hidden = !profile?.signature;
+  byId('profile-signature').textContent = profile?.signature ?? '';
+  byId('profile-guild-unavailable').hidden = Boolean(guild);
+  byId('profile-guild-details').hidden = !guild;
+  rows('profile-guild-details', guild ? [
+    ['Nome', guild.name], ['ID', guild.id], ['Nível', formatCount(guild.level)],
+    ['Membros', formatCount(guild.memberCount)], ['Capacidade', formatCount(guild.capacity)], ['ID do capitão', guild.captainId],
+  ] : []);
+
+  const modes = [['solo', 'Solo'], ['duo', 'Dupla'], ['squad', 'Esquadrão']];
+  const stats = modes.flatMap(([modeKey, label]) => {
+    const modeStats = profile?.stats?.[modeKey];
+    return modeStats ? [[label, formatCount(modeStats.games), formatCount(modeStats.wins), formatCount(modeStats.kills)]] : [];
+  });
+  byId('profile-stats-table').hidden = stats.length === 0;
+  byId('profile-stats-unavailable').hidden = stats.length > 0;
+  tableRows('profile-stats-rows', stats);
+  byId('profile-fetched-at').hidden = profile?.fetchedAt == null;
+  byId('profile-fetched-at').textContent = profile?.fetchedAt == null ? '' : `Dados consultados em ${date(profile.fetchedAt)}`;
+}
+
+function setProfileBusy(busy) {
+  profileBusy = busy;
+  const button = byId('lookup-profile');
+  button.disabled = busy;
+  button.textContent = busy ? 'Consultando…' : 'Consultar perfil';
+}
+
+async function lookupProfile(event) {
+  event.preventDefault();
+  if (profileBusy) return;
+  if (demo) {
+    notice('connection-message', 'Saia da demonstração e conecte sua chave para consultar perfis reais.');
+    location.hash = 'conexao';
+    byId('disconnect').focus();
+    return;
+  }
+  if (!connected) {
+    notice('connection-message', 'Conecte sua chave da Lobbito para consultar perfis.');
+    location.hash = 'conexao';
+    byId('api-key').focus();
+    return;
+  }
+
+  const uid = byId('player-uid').value.trim();
+  const version = sessionVersion;
+  setProfileBusy(true);
+  renderProfile();
+  notice('profile-message', 'Consultando perfil na região BR…');
+  try {
+    const profile = await api(`/players/${encodeURIComponent(uid)}`);
+    if (version !== sessionVersion) return;
+    renderProfile(profile);
+    notice('profile-message', '');
+    void refreshAccount();
+  } catch (error) {
+    if (handleAuth(error, version)) return;
+    notice('profile-message', serverMessage(error), 'error');
+    if (error.code === 'profile_quota_exceeded') void refreshAccount();
+  } finally {
+    if (version === sessionVersion) setProfileBusy(false);
+  }
 }
 
 function renderConnection(account) {
@@ -480,6 +569,10 @@ function resetSession(message = '') {
   historyCursor = undefined;
   inboxState = undefined;
   inboxLoading = false;
+  setProfileBusy(false);
+  renderProfile();
+  byId('player-uid').value = '';
+  notice('profile-message', '');
   clearTimeout(inboxTimer);
   clearTimeout(pollTimer);
   renderConnection();
@@ -913,6 +1006,7 @@ roomForm.addEventListener('change', (event) => {
   renderSummary();
 });
 roomForm.addEventListener('input', renderSummary);
+profileForm.addEventListener('submit', lookupProfile);
 byId('character-search').addEventListener('input', filterCharacters);
 byId('character-list').addEventListener('change', (event) => {
   const checkbox = event.target;

@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Crie salas de Free Fire, configure regras de personagens e pets e acompanhe partidas pela API da Lobbito.">
-  <title>Portal de Salas · Lobbito</title>
+  <meta name="description" content="Crie salas de Free Fire e consulte perfis pelo ID do jogador na região BR. Veja nick, nível, guilda e estatísticas disponíveis pela API da Lobbito.">
+  <meta property="og:title" content="FF-Salas-API · Salas e consulta de ID Free Fire">
+  <meta property="og:description" content="Crie salas e consulte perfis públicos de Free Fire pelo ID do jogador na região BR com a Lobbito API.">
+  <title>FF-Salas-API · Salas e consulta de ID Free Fire</title>
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -20,6 +22,7 @@
       </a>
       <nav class="nav" aria-label="Navegação principal">
         <a href="#nova-sala" data-nav="nova-sala" aria-current="location"><span class="nav-icon" aria-hidden="true">＋</span> Nova sala</a>
+        <a href="#perfis" data-nav="perfis"><span class="nav-icon" aria-hidden="true">⌕</span> Perfis</a>
         <a href="#historico" data-nav="historico"><span class="nav-icon" aria-hidden="true">◷</span> Histórico</a>
         <a href="#resultados" data-nav="resultados"><span class="nav-icon" aria-hidden="true">▤</span> Resultados</a>
         <a href="#conexao" data-nav="conexao"><span class="nav-icon" aria-hidden="true">◈</span> Conexão API</a>
@@ -39,6 +42,7 @@
             <p class="eyebrow">SALAS DE FREE FIRE</p>
             <h1>Crie sua sala<span>.</span></h1>
             <p>Configure regras de personagens e pets, gere a sala e compartilhe o acesso com os jogadores.</p>
+            <a class="hero-link" href="#perfis">Consultar perfil por ID</a>
           </div>
         </header>
 
@@ -239,6 +243,49 @@
             </section>
           </div>
         </div>
+
+        <section class="panel history-panel" id="perfis" aria-labelledby="profile-title">
+          <div class="panel-head profile-heading">
+            <div><h2 id="profile-title">Consulta de ID Free Fire</h2><p>Encontre o perfil público do jogador na região BR.</p></div>
+            <span class="pill">Região BR</span>
+          </div>
+          <form id="profile-form" class="profile-form">
+            <div class="field">
+              <label for="player-uid">ID do jogador</label>
+              <input id="player-uid" type="text" inputmode="numeric" pattern="[1-9][0-9]{5,12}" maxlength="13" required autocomplete="off" placeholder="Ex.: 123456789" aria-describedby="profile-id-hint">
+            </div>
+            <button type="submit" class="button primary" id="lookup-profile">Consultar perfil</button>
+          </form>
+          <div class="profile-help">
+            <p class="helper" id="profile-id-hint">Use um ID de 6 a 13 dígitos, sem zero inicial.</p>
+            <p class="helper" id="profile-quota">A consulta usa sua franquia de perfis da Lobbito.</p>
+          </div>
+          <p id="profile-message" class="notice" aria-live="polite" hidden></p>
+
+          <section class="profile-result" id="profile-result" aria-label="Perfil do jogador" aria-live="polite" hidden>
+            <header class="profile-identity"><h3 id="profile-nickname"></h3><p class="helper" id="profile-identity"></p></header>
+            <div class="profile-columns">
+              <div>
+                <h4>Conta</h4>
+                <dl id="profile-account-details" class="summary-list"></dl>
+                <div class="profile-bio" id="profile-bio" hidden><h4>Bio</h4><p id="profile-signature"></p></div>
+              </div>
+              <div>
+                <h4>Guilda</h4>
+                <p class="helper" id="profile-guild-unavailable">Dados de guilda indisponíveis.</p>
+                <dl id="profile-guild-details" class="summary-list" hidden></dl>
+              </div>
+            </div>
+            <div class="profile-career">
+              <h4>Carreira ranqueada BR</h4>
+              <p class="helper" id="profile-stats-unavailable">Estatísticas de carreira indisponíveis nesta consulta.</p>
+              <div class="table-scroll" id="profile-stats-table" hidden>
+                <table><thead><tr><th scope="col">Modo</th><th scope="col">Partidas</th><th scope="col">Vitórias</th><th scope="col">Abates</th></tr></thead><tbody id="profile-stats-rows"></tbody></table>
+              </div>
+            </div>
+            <p class="helper" id="profile-fetched-at" hidden></p>
+          </section>
+        </section>
 
         <section class="panel history-panel" id="historico" aria-labelledby="history-title">
           <div class="panel-head history-head"><div><h2 id="history-title">Histórico de salas</h2><p>Consulte as salas criadas na sua conta.</p></div><button type="button" class="button secondary" id="refresh-history" disabled>Atualizar</button></div>

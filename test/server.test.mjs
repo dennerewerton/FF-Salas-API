@@ -31,7 +31,7 @@ function api(data, status = 200, headers) {
   return Response.json(data, { status, headers });
 }
 
-async function fixture(t, upstream, { authorize = () => true, ...options } = {}) {
+async function fixture(t, upstream, { authorize = () => true, account = accountData, ...options } = {}) {
   const calls = [];
   const server = createServer({
     ...options,
@@ -46,7 +46,7 @@ async function fixture(t, upstream, { authorize = () => true, ...options } = {})
         if (![testKey, testKeyBeta].includes(key) || !authorize(key)) {
           return api({ error: { code: 'unauthorized', message: 'conteúdo interno' } }, 401);
         }
-        return api(auth.endsWith('_beta') ? { ...accountData, id: 'acct_test_beta', name: 'Conta Beta' } : accountData);
+        return api(auth.endsWith('_beta') ? { ...account, id: 'acct_test_beta', name: 'Conta Beta' } : account);
       }
       return upstream(url, request);
     },
@@ -108,6 +108,138 @@ test('isola as contas, protege o cookie, valida a origem e encerra a sessão', a
   assert.equal((await request('/api/account', { cookie: beta.cookie })).status, 200);
   assert.equal((await request('/api/modes', { cookie: beta.cookie })).status, 401);
   assert.deepEqual((await request('/api/session', { cookie: beta.cookie })).data, { connected: false });
+});
+
+test('consulta perfil BR com a sessão e preserva zeros e campos parciais sem devolver a resposta bruta', async (t) => {
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  const uid = '1234567890123';
+  const fetchedAt = 1793448000000;
+  const profile = {
+    success: true, uid, region: 'BR', fetchedAt, _source: 'DADO_INTERNO',
+    profile: {
+      basicinfo: { accountId: uid, region: 'BR', nickname: 'Jogador de teste', level: 42, liked: 0, rankingPoints: 0, raw: 'DADO_INTERNO' },
+      clanbasicinfo: { clanId: '987654321', clanName: 'Guilda', clanLevel: 0, captainId: '567891234', capacity: 30, memberNum: 0 },
+      socialinfo: { signature: '<b>Bio pública</b>', privateField: 'DADO_INTERNO' },
+      historyepinfo: ['DADO_INTERNO'],
+    },
+    availability: { profile: true, brStats: true, brRanking: true },
+    stats: { data: {
+      solostats: { gamesplayed: 0, wins: 0, kills: 0, detailedstats: 'DADO_INTERNO' },
+      duostats: {},
+      quadstats: { gamesplayed: 5, wins: 1 },
+    } },
+  };
+  const { request, login, calls } = await fixture(t, (url, input) => {
+    assert.equal(url.pathname, `/v1/players/${uid}`);
+    assert.equal(url.search, '?region=BR');
+    assert.equal(input.method, 'GET');
+    assert.equal(input.headers.Authorization, `Bearer ${testKey}`);
+    assert.equal(input.headers['Idempotency-Key'], undefined);
+    assert.equal(input.body, undefined);
+    assert.equal(input.cache, 'no-store');
+    assert.ok(input.signal instanceof AbortSignal);
+    return api(calls.length === 2 ? profile : {
+      ...profile,
+      profile: { basicinfo: { accountId: uid, level: 0, rankingPoints: 0 }, clanbasicinfo: {} },
+      availability: { brStats: false, brRanking: false },
+    });
+  });
+  const path = `/api/players/${uid}`;
+  assert.equal((await request(path)).status, 401);
+  assert.equal(calls.length, 0);
+  const { cookie } = await login();
+  const complete = await request(path, { cookie });
+  assert.equal(complete.status, 200);
+  assert.equal(complete.response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(complete.data, {
+    uid, region: 'BR', nickname: 'Jogador de teste', level: 42, likes: 0, rankingPoints: 0,
+    signature: '<b>Bio pública</b>',
+    guild: { id: '987654321', name: 'Guilda', level: 0, captainId: '567891234', capacity: 30, memberCount: 0 },
+    stats: { solo: { games: 0, wins: 0, kills: 0 }, duo: null, squad: { games: 5, wins: 1, kills: null } },
+    availability: { brStats: true, brRanking: true }, fetchedAt,
+  });
+  assert.doesNotMatch(JSON.stringify(complete.data), /DADO_INTERNO/);
+
+  const partial = await request(path, { cookie });
+  assert.deepEqual(partial.data, {
+    uid, region: 'BR', nickname: null, level: 0, likes: null, rankingPoints: null, signature: null, guild: null,
+    stats: { solo: null, duo: null, squad: null },
+    availability: { brStats: false, brRanking: false }, fetchedAt,
+  });
+  assert.equal(calls.filter(({ path: called }) => called.startsWith('/v1/players/')).length, 2);
+  assert.deepEqual(timeout.mock.calls.map((call) => call.arguments[0]), [12_000, 15_000, 15_000]);
+});
+
+test('recusa UIDs inválidos, subrotas e parâmetros de perfil sem consultar a Lobbito', async (t) => {
+  const { request, login, calls } = await fixture(t, () => assert.fail('A solicitação não deve chegar à Lobbito'));
+  const { cookie } = await login();
+  for (const path of [
+    '/api/players', '/api/players/', '/api/players/12345', '/api/players/012345',
+    '/api/players/12345678901234', '/api/players/renan', '/api/players/123456/extra',
+    '/api/players/123456?region=US', '/api/players/123456?fresh=1',
+  ]) {
+    const rejected = await request(path, { cookie });
+    assert.equal(rejected.status, 400, path);
+    assert.equal(rejected.data.error.code, 'invalid_request');
+  }
+  assert.equal((await request('/api/players/123456', { cookie, method: 'POST' })).status, 404);
+  assert.equal(calls.length, 1);
+});
+
+test('sanitiza erros e rejeita respostas de perfil cujo UID ou região não confere sem repetir a consulta', async (t) => {
+  const uid = '123456';
+  const base = { success: true, uid, region: 'BR', profile: { basicinfo: { accountId: uid } } };
+  const statuses = [
+    [400, 'invalid_request'], [403, 'forbidden'], [404, 'profile_not_found'], [429, 'profile_quota_exceeded'], [429, 'rate_limited'],
+    [503, 'profile_busy'], [502, 'profile_unavailable'], [503, 'quota_unavailable'],
+  ];
+  const failures = [
+    ...statuses.map(([status, code]) => () => api({ error: { code, message: 'DADO_INTERNO', details: 'DADO_INTERNO' } }, status, { 'Retry-After': '17' })),
+    () => api({ ...base, uid: '654321' }),
+    () => api({ ...base, profile: { basicinfo: { accountId: '654321' } } }),
+    () => api({ ...base, region: 'US' }),
+    () => api({ ...base, profile: {} }),
+    () => new Response('DADO_INTERNO', { status: 200 }),
+    () => { throw new Error('DADO_INTERNO'); },
+    () => api({ error: { code: 'unauthorized', message: 'DADO_INTERNO' } }, 401),
+  ];
+  const { request, login, calls } = await fixture(t, () => failures.shift()());
+  const { cookie } = await login();
+  const path = `/api/players/${uid}`;
+  for (const [status, code] of statuses) {
+    const rejected = await request(path, { cookie });
+    assert.equal(rejected.status, status);
+    assert.equal(rejected.data.error.code, code);
+    assert.equal(rejected.response.headers.get('Retry-After'), '17');
+    assert.doesNotMatch(JSON.stringify(rejected.data), /DADO_INTERNO/);
+  }
+  for (let index = 0; index < 6; index++) {
+    const unavailable = await request(path, { cookie });
+    assert.equal(unavailable.status, 502);
+    assert.equal(unavailable.data.error.code, 'profile_unavailable');
+    assert.doesNotMatch(JSON.stringify(unavailable.data), /DADO_INTERNO/);
+  }
+  const unauthorized = await request(path, { cookie });
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.data.error.code, 'unauthorized');
+  assert.deepEqual((await request('/api/session', { cookie })).data, { connected: false });
+  assert.equal(calls.length, 1 + statuses.length + 7);
+});
+
+test('expõe apenas os campos públicos da cota de perfis e separa zero, ilimitado e ausência', async (t) => {
+  const account = {
+    ...accountData,
+    profileUsage: { profilesRemaining: 0, profilesLimit: 100, active: true, profilesReserved: 2, raw: 'DADO_INTERNO' },
+  };
+  const { request, login } = await fixture(t, () => assert.fail('Rota inesperada'), { account });
+  const { cookie, data } = await login();
+  assert.deepEqual(data.account.profileUsage, { remaining: 0, limit: 100, active: true });
+  assert.doesNotMatch(JSON.stringify(data), /profilesReserved|DADO_INTERNO/);
+
+  account.profileUsage = { profilesRemaining: null, active: false };
+  assert.deepEqual((await request('/api/account', { cookie })).data.profileUsage, { remaining: null, active: false });
+  delete account.profileUsage;
+  assert.equal(Object.hasOwn((await request('/api/account', { cookie })).data, 'profileUsage'), false);
 });
 
 test('oferece catálogo e histórico sem vazar campos e acompanha uma criação em conferência', async (t) => {
@@ -603,31 +735,35 @@ test('recupera o protocolo em outro processo sem guardar chave, configuração o
   const { join } = await import('node:path');
   const { openAttempts } = await import('../lib/attempts.mjs');
   const directory = mkdtempSync(join(tmpdir(), 'portal-attempt-test-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const database = join(directory, 'attempts.sqlite');
-  let protocol;
-  const firstStore = openAttempts(database);
-  const first = await fixture(t, (url, input) => {
-    assert.equal(url.pathname, '/v1/rooms');
-    protocol = input.headers['Idempotency-Key'];
-    throw new Error('synthetic interruption');
-  }, { attempts: firstStore });
-  const session = await first.login();
-  const request = { method: 'POST', cookie: session.cookie, body: { mode: '2x2', password: '123456' } };
-  assert.equal((await first.request('/api/rooms', request)).status, 502);
-  assert.deepEqual({ ...firstStore.get(accountData.id) }, { key: protocol, roomId: null });
+  try {
+    let protocol;
+    const firstStore = openAttempts(database);
+    const first = await fixture(t, (url, input) => {
+      assert.equal(url.pathname, '/v1/rooms');
+      protocol = input.headers['Idempotency-Key'];
+      throw new Error('synthetic interruption');
+    }, { attempts: firstStore });
+    const session = await first.login();
+    const request = { method: 'POST', cookie: session.cookie, body: { mode: '2x2', password: '123456' } };
+    assert.equal((await first.request('/api/rooms', request)).status, 502);
+    assert.deepEqual({ ...firstStore.get(accountData.id) }, { key: protocol, roomId: null });
 
-  const second = await fixture(t, (url, input) => {
-    assert.equal(url.pathname, `/v1/room-requests/${protocol}`);
-    assert.equal(input.method, 'GET');
-    return api(readyRoom);
-  }, { attempts: openAttempts(database) });
-  assert.equal((await second.login(testKeyBeta)).data.attempt, undefined);
-  const reconnected = await second.login();
-  assert.equal(reconnected.data.attempt.protocol, protocol);
-  const status = await second.request('/api/retry', { method: 'POST', cookie: reconnected.cookie });
-  assert.equal(status.data.room.id, readyRoom.id);
-  assert.equal(firstStore.get(accountData.id), undefined);
+    const second = await fixture(t, (url, input) => {
+      assert.equal(url.pathname, `/v1/room-requests/${protocol}`);
+      assert.equal(input.method, 'GET');
+      return api(readyRoom);
+    }, { attempts: openAttempts(database) });
+    assert.equal((await second.login(testKeyBeta)).data.attempt, undefined);
+    const reconnected = await second.login();
+    assert.equal(reconnected.data.attempt.protocol, protocol);
+    const status = await second.request('/api/retry', { method: 'POST', cookie: reconnected.cookie });
+    assert.equal(status.data.room.id, readyRoom.id);
+    assert.equal(firstStore.get(accountData.id), undefined);
+  } finally {
+    // Os servidores precisam fechar as conexões SQLite antes da remoção no Windows.
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+  }
 });
 
 test('só encerra o pedido local quando a Arena bloqueia o protocolo sem sala', async (t) => {

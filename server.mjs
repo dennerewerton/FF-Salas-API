@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HttpError, ROOM_ID, pendingRoom, publicAccount, publicCharacterValidation, publicModes, publicRoom, roomRequest } from './lib/contract.mjs';
+import { HttpError, PLAYER_UID, ROOM_ID, pendingRoom, publicAccount, publicCharacterValidation, publicModes, publicPlayer, publicRoom, roomRequest } from './lib/contract.mjs';
 import { openWebhooks } from './lib/webhooks.mjs';
 import { openAttempts } from './lib/attempts.mjs';
 import { releaseInfo } from './lib/release_info.mjs';
@@ -51,11 +51,21 @@ const restrictionStartErrors = {
   character_validation_unavailable: 'A Lobbito ainda não conseguiu conferir as regras de personagens e pets. Verifique a sala e tente iniciar novamente quando a conferência estiver disponível.',
 };
 
+const profileErrors = {
+  invalid_request: 'Confira o UID do jogador antes de consultar novamente.',
+  forbidden: 'A sua conta Lobbito não tem permissão para consultar perfis.',
+  profile_not_found: 'Jogador não encontrado na região BR. Confira o UID.',
+  profile_quota_exceeded: 'Sua franquia de consultas de perfil da Lobbito foi atingida.',
+  profile_busy: 'O limite de consultas simultâneas de perfis foi atingido. Tente novamente em instantes.',
+  profile_unavailable: 'A Lobbito não conseguiu consultar este perfil. Tente novamente mais tarde.',
+  quota_unavailable: 'A Lobbito não conseguiu conferir sua franquia de perfis. Tente novamente mais tarde.',
+};
+
 function actionUnconfirmed() {
   return new HttpError(502, 'action_unconfirmed', 'A Lobbito ainda não confirmou a ação. Consulte o status da sala antes de tentar novamente.');
 }
 
-function upstreamError(response, data, creating, action) {
+function upstreamError(response, data, creating, action, profile) {
   const code = data?.error?.code;
   const retryAfter = response.headers.get('Retry-After');
   const options = {
@@ -64,6 +74,15 @@ function upstreamError(response, data, creating, action) {
     uncertain: creating && ((response.status >= 500 && !['creation_failed', 'capacity_unavailable'].includes(code)) || response.status === 408),
   };
 
+  if (profile) {
+    if (response.status === 401) return new HttpError(401, 'unauthorized', errorMessages.unauthorized, options);
+    const profileCode = typeof code === 'string' && Object.hasOwn(profileErrors, code) ? code
+      : { 400: 'invalid_request', 403: 'forbidden', 404: 'profile_not_found' }[response.status];
+    if (profileCode) return new HttpError(response.status, profileCode, profileErrors[profileCode], options);
+    if (response.status >= 500 || response.status === 408) {
+      return new HttpError(response.status === 503 ? 503 : 502, 'profile_unavailable', profileErrors.profile_unavailable, options);
+    }
+  }
   if (action && (response.status >= 500 || response.status === 408)) return actionUnconfirmed();
   if (action === 'start' && response.status === 409 && typeof code === 'string' && Object.hasOwn(restrictionStartErrors, code)) {
     const characterValidation = publicCharacterValidation(data.error.details?.characterValidation);
@@ -90,8 +109,9 @@ function invalidResponse(creating = false) {
     : 'A Lobbito devolveu uma resposta inesperada. Tente novamente em instantes.', { uncertain: creating });
 }
 
-async function lobbito(fetchApi, key, path, { attempt, action = false, method = attempt || action ? 'POST' : 'GET' } = {}) {
+async function lobbito(fetchApi, key, path, { attempt, action = false, profile = false, method = attempt || action ? 'POST' : 'GET' } = {}) {
   const creating = Boolean(attempt);
+  const timeout = profile ? 15_000 : creating ? 50_000 : action ? 35_000 : 12_000;
   const headers = { Accept: 'application/json', Authorization: `Bearer ${key}` };
   if (attempt) {
     headers['Content-Type'] = 'application/json';
@@ -105,7 +125,7 @@ async function lobbito(fetchApi, key, path, { attempt, action = false, method = 
       headers,
       method,
       body: attempt ? JSON.stringify(attempt.payload) : undefined,
-      signal: AbortSignal.timeout(creating ? 50_000 : action ? 35_000 : 12_000),
+      signal: AbortSignal.timeout(timeout),
       redirect: 'error',
       cache: 'no-store',
     });
@@ -113,16 +133,17 @@ async function lobbito(fetchApi, key, path, { attempt, action = false, method = 
     if (!action || body.trim()) data = JSON.parse(body);
   } catch (cause) {
     if (cause instanceof SyntaxError && response) {
-      if (!response.ok) throw upstreamError(response, undefined, creating, action);
+      if (!response.ok) throw upstreamError(response, undefined, creating, action, profile);
       if (action) throw actionUnconfirmed();
-      throw invalidResponse(creating);
+      if (!profile) throw invalidResponse(creating);
     }
     if (action) throw actionUnconfirmed();
+    if (profile) throw new HttpError(502, 'profile_unavailable', profileErrors.profile_unavailable);
     throw new HttpError(502, 'connection_error', creating
       ? 'A conexão caiu antes da confirmação. Retome a mesma tentativa para evitar criar outra sala.'
       : 'Não foi possível conectar à Lobbito. Tente novamente em instantes.', { uncertain: creating });
   }
-  if (!response.ok) throw upstreamError(response, data, creating, action);
+  if (!response.ok) throw upstreamError(response, data, creating, action, profile);
   return { status: response.status, data };
 }
 
@@ -402,6 +423,16 @@ export function createServer({ fetchApi = globalThis.fetch, secureCookies = fals
       if (method === 'GET' && pathname === '/api/modes') {
         const { data } = await lobbito(fetchApi, current.key, '/v1/modes');
         return json(response, 200, publicModes(data));
+      }
+      if (method === 'GET' && (pathname === '/api/players' || pathname.startsWith('/api/players/'))) {
+        const uid = pathname.slice('/api/players/'.length);
+        if (!PLAYER_UID.test(uid) || url.search) {
+          throw new HttpError(400, 'invalid_request', 'Informe apenas um UID de 6 a 13 dígitos, começando de 1 a 9.');
+        }
+        const { data } = await lobbito(fetchApi, current.key, `/v1/players/${uid}?region=BR`, { profile: true });
+        const player = publicPlayer(data, uid);
+        if (!player) throw new HttpError(502, 'profile_unavailable', profileErrors.profile_unavailable);
+        return json(response, 200, player);
       }
       if (method === 'GET' && pathname === '/api/rooms') {
         const cursor = url.searchParams.get('cursor');

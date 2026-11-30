@@ -1,7 +1,8 @@
 # FF-Salas-API
 
-Portal web em português para organizar salas personalizadas de Free Fire pela API pública da Lobbito. Crie treinos e partidas com regras de personagens e pets, compartilhe o acesso e acompanhe os resultados no mesmo painel. Cada organizador usa a chave e a cota da sua conta. [Conheça a Lobbito API](https://api.lobbito.com.br/) · [Documentação oficial](https://api.lobbito.com.br/docs)
+Portal web em português para **consultar IDs do Free Fire BR** e gerenciar salas personalizadas pela API pública da Lobbito. Pesquise o ID do jogador para ver o perfil, a guilda e as estatísticas disponíveis. Crie treinos e partidas com regras de personagens e pets usando a chave da sua conta. [Conheça a Lobbito API](https://api.lobbito.com.br/) · [Documentação oficial](https://api.lobbito.com.br/docs)
 
+- Consulte perfis públicos pelo ID do jogador no Free Fire BR. Veja nick, nível, curtidas, bio, guilda e estatísticas de carreira quando disponíveis.
 - Crie salas de Contra Squad ou Battle Royale e compartilhe o ID e a senha com os jogadores.
 - Bloqueie habilidades ativas e passivas de personagens escolhidos e veja quem precisa ajustar as habilidades antes da partida.
 - Configure o visual e a habilidade de pet em regras separadas, conforme os catálogos disponíveis na Lobbito.
@@ -19,6 +20,12 @@ npm start
 ```
 
 Se baixou o ZIP, execute `npm start` na pasta extraída. O projeto usa os módulos nativos do Node.js e os arquivos estáticos de `public`. [Abrir o portal local](http://127.0.0.1:3080)
+
+## Consulta de ID Free Fire BR
+
+Conecte sua chave em **Conexão API**, abra **Perfis** e consulte o ID numérico de quem joga na região BR. A consulta usa o endpoint `GET /v1/players/{uid}?region=BR` e a franquia de perfis da sua conta. Cada consulta bem-sucedida usa uma unidade, inclusive se você pesquisar novamente o mesmo ID. [Documentação da consulta de perfis](https://api.lobbito.com.br/docs#consultar-perfil)
+
+O portal apresenta os dados públicos que a Lobbito retornar, incluindo pontos de ranque, detalhes da guilda e partidas, vitórias e abates de Solo, Dupla e Esquadrão quando disponíveis.
 
 ## Criar uma sala
 
