@@ -11,6 +11,11 @@ const site = '_site';
 const original = await readFile(new URL('index.html', source), 'utf8');
 const guide = await readFile(new URL('./pages-guide.html', import.meta.url), 'utf8');
 const pageUrl = 'https://dennerewerton.github.io/FF-Salas-API/';
+// A confirmação do Search Console pertence apenas ao repositório que a configurou.
+const verification = process.env.GOOGLE_SITE_VERIFICATION;
+if (verification && !/^[A-Za-z0-9_-]+$/.test(verification)) {
+  throw new Error('GOOGLE_SITE_VERIFICATION deve conter somente o valor do atributo content.');
+}
 const image = new URL('compartilhar.jpg', pageUrl).href;
 const page = {
   '@context': 'https://schema.org',
@@ -34,6 +39,7 @@ const html = original
   .replace('<meta charset="utf-8">', `<meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="canonical" href="${pageUrl}">
+  ${verification ? `<meta name="google-site-verification" content="${verification}">` : ''}
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta property="og:url" content="${pageUrl}">
   <link rel="preload" as="image" href="capa.webp" fetchpriority="high">`)
