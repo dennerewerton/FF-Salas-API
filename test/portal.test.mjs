@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createServer } from '../server.mjs';
 
 test('serve o portal e os recursos da vitrine localmente, sem sessão nem chamadas à API', async (t) => {
@@ -15,6 +20,8 @@ test('serve o portal e os recursos da vitrine localmente, sem sessão nem chamad
   assert.equal(home.status, 200);
   assert.match(home.headers.get('content-security-policy'), /connect-src 'self'/);
   const html = await home.text();
+  assert.match(html, /id="api-key"/);
+  assert.doesNotMatch(html, /data-demo-only/);
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));
   for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) {
     assert.ok(ids.has(fragment), 'Destino ausente: ' + fragment);
@@ -39,4 +46,22 @@ test('serve o portal e os recursos da vitrine localmente, sem sessão nem chamad
     assert.equal((await fetch(origin + path)).status, 404);
   }
   assert.equal(fetchApi.mock.callCount(), 0);
+});
+
+test('publica apenas a demonstração estática, sem formulário de chave nem acesso ao servidor', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'lobbito-pages-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../scripts/build-pages.mjs', import.meta.url));
+  execFileSync(process.execPath, [script], { cwd });
+  const site = join(cwd, '_site');
+  const html = await readFile(join(site, 'index.html'), 'utf8');
+  const css = await readFile(join(site, 'styles.css'), 'utf8');
+  assert.match(html, /<html [^>]*data-demo-only/);
+  assert.match(html, /connect-src 'none'/);
+  assert.doesNotMatch(html, /id="(?:api-key|connection-form)"|lbt_live_/);
+  assert.match(html, /href="https:\/\/api\.lobbito\.com\.br\/painel#integracao"/);
+  const assets = [...html.matchAll(/(?:href|src)="([^#":]+)"/g), ...css.matchAll(/url\("([^"]+)"\)/g)];
+  const expected = new Set(['index.html', 'LICENSE-manrope.txt', 'LICENSE-barlowcondensed.txt']);
+  for (const [, path] of assets) expected.add(path);
+  assert.deepEqual(new Set(await readdir(site)), expected);
 });

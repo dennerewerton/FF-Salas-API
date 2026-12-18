@@ -3,4 +3,5 @@ node_modules/
 .env.*
 .omx/
 data/
+_site/
 *.log

@@ -1,7 +1,8 @@
 'use strict';
 
 const { createDemoApi, presets } = globalThis.LobbitoDemo;
-const offline = location.protocol === 'file:';
+const pagesDemo = document.documentElement.hasAttribute('data-demo-only');
+const demoOnly = pagesDemo || location.protocol === 'file:';
 
 const byId = (id) => document.getElementById(id);
 const roomForm = byId('room-form');
@@ -101,7 +102,7 @@ function modeLabel(id) {
 
 async function api(path, { method = 'GET', body } = {}) {
   if (demo) return demo(path, { method, body });
-  if (offline) throw new Error('A demonstração local não faz chamadas externas.');
+  if (demoOnly) throw new Error('A demonstração não faz chamadas externas.');
   const response = await fetch(`/api${path}`, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -400,22 +401,24 @@ async function lookupProfile(event) {
 
 function renderConnection(account) {
   byId('connection-label').textContent = demo ? 'Demonstração' : connected ? 'API conectada' : 'Conectar API';
-  byId('hero').hidden = connected && !offline;
+  byId('hero').hidden = connected && !demoOnly;
   byId('connection-title-label').textContent = connected ? 'Minha conexão' : 'Conectar à Lobbito API';
   byId('cancel-dialog-info').textContent = demo ? 'A sala simulada será encerrada sem consumir cota.'
     : 'A sala será fechada e a vaga será liberada. A criação continua contando na sua cota.';
   byId('demo-banner').hidden = !demo;
   byId('key-help').hidden = connected;
   highlightNavigation();
-  byId('connection-state').classList.toggle('is-connected', connected);
+  byId('connection-state').classList.toggle('is-connected', connected && !demo);
   byId('connection-description').textContent = demo ? 'Saia da demonstração para conectar sua chave e usar dados reais.'
     : connected ? 'Saldo e uso de salas da sua conta.' : 'Use a chave da sua conta Lobbito.';
-  connectionForm.hidden = connected;
-  byId('connected').hidden = !connected || offline;
-  if (offline) {
+  if (connectionForm) connectionForm.hidden = connected;
+  byId('connected').hidden = !connected || demoOnly;
+  if (demoOnly) {
     byId('connection-label').textContent = 'Usar a API';
-    byId('connection-title-label').textContent = 'Como conectar a API';
-    byId('connection-description').textContent = 'Este arquivo abre apenas a demonstração. Para usar uma chave, inicie o servidor com npm start na pasta do projeto e abra http://127.0.0.1:3080 no navegador.';
+    byId('connection-title-label').textContent = 'Usar a Lobbito API';
+    byId('connection-description').textContent = pagesDemo
+      ? 'Esta demonstração usa dados fictícios. Para criar salas, receber resultados e consultar jogadores reais, acesse o painel da Lobbito. Gere sua chave lá e use-a no seu servidor.'
+      : 'Este arquivo abre apenas a demonstração. Para usar uma chave, inicie o servidor com npm start na pasta do projeto e abra http://127.0.0.1:3080 no navegador.';
   }
   byId('get-key').hidden = connected && !demo;
   byId('disconnect').textContent = demo ? 'Sair da demonstração' : 'Desconectar';
@@ -528,7 +531,7 @@ function showResult() {
   const viewingAttempt = !currentRoom || room?.id === attempt?.room?.id;
   for (const button of byId('history-rows').querySelectorAll('button')) button.disabled = Boolean(checking || roomAction || submitting);
   result.hidden = !room && !attempt?.pending && !attempt?.error;
-  if (offline) byId('hero').hidden = !result.hidden;
+  if (demoOnly) byId('hero').hidden = !result.hidden;
   renderMatchResult(room);
   renderCharacterValidation(room);
   if (result.hidden) return;
@@ -1121,9 +1124,9 @@ roomForm.addEventListener('submit', (event) => {
     notice('form-message', error.message, 'error');
   }
 });
-connectionForm.addEventListener('submit', async (event) => {
+connectionForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (offline || connected || byId('connect').disabled) return;
+  if (demoOnly || connected || byId('connect').disabled) return;
   const key = byId('api-key');
   const connect = byId('connect');
   connect.disabled = true;
@@ -1142,18 +1145,19 @@ connectionForm.addEventListener('submit', async (event) => {
   }
 });
 async function startDemo() {
-  if (connected || byId('connect').disabled) return;
-  byId('api-key').value = '';
+  if (connected || byId('connect')?.disabled) return;
+  if (connectionForm) byId('api-key').value = '';
   notice('connection-message', '');
   demo = createDemoApi(defaultModes);
   beginSession(await demo('/session'));
   if (!byId('player-uid').value) byId('player-uid').value = '123456789';
-  if (!offline && currentView() === 'conexao') navigate(returnView);
+  if (!demoOnly && currentView() === 'conexao') navigate(returnView);
   if (currentView() === 'perfis') profileForm.requestSubmit();
   window.scrollTo(0, 0);
 }
 for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', startDemo);
 byId('disconnect').addEventListener('click', async () => {
+  if (demoOnly) return;
   const disconnect = byId('disconnect');
   disconnect.disabled = true;
   try {
@@ -1282,9 +1286,16 @@ renderModes();
 renderCharacterPicker();
 
 async function initialize() {
-  if (offline) {
+  if (demoOnly) {
     byId('start-demo').hidden = true;
     byId('sample-link').hidden = false;
+    if (pagesDemo) {
+      const link = byId('demo-banner').querySelector('a');
+      link.href = 'https://api.lobbito.com.br/';
+      link.textContent = 'Conhecer a Lobbito API ↗';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
     await startDemo();
     return;
   }

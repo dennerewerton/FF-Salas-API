@@ -1,10 +1,14 @@
 # API Free Fire · Salas, resultados e perfis | Lobbito
 
+## [▶ Abrir demonstração online da Lobbito API](https://dennerewerton.github.io/FF-Salas-API/)
+
+Simule uma sala, [veja um resultado](https://dennerewerton.github.io/FF-Salas-API/#resultados) ou [consulte um perfil de exemplo](https://dennerewerton.github.io/FF-Salas-API/#perfis). A demonstração usa dados fictícios e funciona sem download, cadastro ou chave.
+
+**[Obter minha chave na Lobbito](https://api.lobbito.com.br/painel#integracao)** · [Ver planos e cotas](https://api.lobbito.com.br/#precos) · [Documentação da API](https://api.lobbito.com.br/docs)
+
 Organize um treino 2x2, abra uma sala de Battle Royale ou confira o perfil de um jogador pelo UID. Este portal em português usa a [**Lobbito API**](https://api.lobbito.com.br/) para criar salas personalizadas de Free Fire, receber resultados por webhook e consultar estatísticas da região BR.
 
-**[Obter minha chave](https://api.lobbito.com.br/painel#integracao)** · [Ver planos e cotas](https://api.lobbito.com.br/#precos) · [Documentação da API](https://api.lobbito.com.br/docs) · [Testar sem chave](#testar-sem-chave)
-
-[![Portal da Lobbito API com configuração de sala Contra Squad 2x2, mapa, equipes e resumo da partida](docs/portal.jpg)](https://api.lobbito.com.br/)
+[![Abrir a demonstração da Lobbito API com uma sala de Free Fire 2x2 no mapa Bermuda](docs/portal.jpg)](https://dennerewerton.github.io/FF-Salas-API/)
 
 ## O que você pode fazer
 
@@ -28,15 +32,15 @@ Organize um treino 2x2, abra uma sala de Battle Royale ou confira o perfil de um
 
 ## Testar sem chave
 
-1. [**Baixe o projeto em ZIP**](https://github.com/dennerewerton/FF-Salas-API/archive/refs/heads/main.zip) e extraia a pasta.
-2. Abra `public/index.html` no navegador. A demonstração funciona sem instalar Node.js, com dados fictícios e sem consumir cota.
-3. Clique em **Simular criação** e, quando a sala estiver pronta, em **Iniciar partida**.
+1. [**Abra a demonstração online**](https://dennerewerton.github.io/FF-Salas-API/) e escolha o modo e o formato da partida.
+2. Clique em **Simular criação** e, quando a sala estiver pronta, em **Iniciar partida**.
+3. Em **Resultados**, clique em **Ver resultado**. Em **Perfis**, use o ID de exemplo ou digite outro UID válido.
 
-Na aba **Resultados**, abra **Ver resultado** para conferir o placar. Já existe uma partida de exemplo. Em **Perfis**, use o ID preenchido e clique em **Consultar perfil**.
+A simulação acontece no navegador e não consome cota da Lobbito. Atualize a página para recomeçar. Para testar offline, [baixe o ZIP](https://github.com/dennerewerton/FF-Salas-API/archive/refs/heads/main.zip), extraia a pasta e abra `public/index.html`.
 
 ## Usar a API da Lobbito
 
-Para criar salas e consultar jogadores reais, inicie o servidor do portal. Se já extraiu o ZIP, basta executar `npm start` na pasta que contém o arquivo `package.json`.
+Para criar salas e consultar jogadores reais, [acesse o painel da Lobbito](https://api.lobbito.com.br/painel) ou inicie o servidor do portal. Se já extraiu o ZIP, basta executar `npm start` na pasta que contém o arquivo `package.json`.
 
 O único requisito é o [Node.js 22.13 ou superior](https://nodejs.org/pt/download). Para começar pelo Git, execute os comandos abaixo.
 
