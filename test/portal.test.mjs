@@ -22,6 +22,7 @@ test('serve o portal e os recursos da vitrine localmente, sem sessão nem chamad
   const html = await home.text();
   assert.match(html, /id="api-key"/);
   assert.doesNotMatch(html, /data-demo-only/);
+  assert.doesNotMatch(html, /rel="canonical"|dennerewerton\.github\.io/);
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));
   for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) {
     assert.ok(ids.has(fragment), 'Destino ausente: ' + fragment);
@@ -61,7 +62,34 @@ test('publica apenas a demonstração estática, sem formulário de chave nem ac
   assert.doesNotMatch(html, /id="(?:api-key|connection-form)"|lbt_live_/);
   assert.match(html, /href="https:\/\/api\.lobbito\.com\.br\/painel#integracao"/);
   const assets = [...html.matchAll(/(?:href|src)="([^#":]+)"/g), ...css.matchAll(/url\("([^"]+)"\)/g)];
-  const expected = new Set(['index.html', 'LICENSE-manrope.txt', 'LICENSE-barlowcondensed.txt']);
+  const expected = new Set(['index.html', 'sitemap.xml', 'compartilhar.jpg', 'LICENSE-manrope.txt', 'LICENSE-barlowcondensed.txt']);
   for (const [, path] of assets) expected.add(path);
   assert.deepEqual(new Set(await readdir(site)), expected);
+
+  await t.test('identifica a demonstração por uma única URL, inclusive no mapa do site', async () => {
+    const url = 'https://dennerewerton.github.io/FF-Salas-API/';
+    const sitemap = await readFile(join(site, 'sitemap.xml'), 'utf8');
+    assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]), [url]);
+    assert.deepEqual([...html.matchAll(/rel="canonical" href="([^"]+)"/g)].map(match => match[1]), [url]);
+    assert.ok(html.includes(`property="og:url" content="${url}"`));
+    assert.ok(html.includes(`property="og:image" content="${url}compartilhar.jpg"`));
+    assert.doesNotMatch(html, /noindex|nofollow/i);
+    const data = JSON.parse(html.match(/<script type="application\/ld\+json">(.+)<\/script>/)[1]);
+    assert.equal(data.url, url);
+    assert.equal(data.relatedLink, 'https://api.lobbito.com.br/');
+    assert.equal(data.mainEntity['@type'], 'WebApplication');
+    assert.equal(data.name, html.match(/<title>([^<]+)<\/title>/)[1]);
+  });
+
+  await t.test('oferece conteúdo e acesso à Lobbito no HTML antes de executar JavaScript', () => {
+    const guide = html.match(/<section class="integration-guide"[\s\S]+?(?=<section class="resources")/)[0];
+    assert.doesNotMatch(guide, /\s(?:hidden|data-view)\b/);
+    assert.match(guide, /bot de salas FF/i);
+    assert.match(guide, /criação de salas automáticas/i);
+    assert.match(guide, /consulta de ID Free Fire/i);
+    const destinations = [...guide.matchAll(/<a href="([^"]+)"/g)].map(match => new URL(match[1]));
+    assert.ok(destinations.some(url => url.hash === '#perfis'));
+    assert.ok(destinations.some(url => url.hash === '#salas'));
+    for (const url of destinations) assert.equal(url.origin, 'https://api.lobbito.com.br');
+  });
 });

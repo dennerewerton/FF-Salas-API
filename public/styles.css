@@ -219,6 +219,19 @@ footer { padding: 27px 0; color: var(--muted); font-size: .8rem; gap: 12px; flex
 footer a { gap: 5px; font-weight: 700; }
 .connection-panel { max-width: 580px; margin-inline: auto; }
 #key-help { margin-top: 17px; }
+.integration-guide { margin-block: 40px 30px; }
+.integration-guide h2 { font-size: clamp(1.3rem, 2vw, 1.65rem); letter-spacing: -.035em; text-wrap: balance; }
+.integration-guide p { color: var(--muted); font-size: .92rem; line-height: 1.7; }
+.integration-guide > p { margin-top: 10px; max-width: 88ch; }
+.integration-guide a { color: #ffa65b; font-weight: 700; text-underline-offset: 3px; }
+.integration-guide a:hover { color: white; }
+.guide-topics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; margin-top: 25px; }
+.guide-topics section { display: flex; flex-direction: column; align-items: flex-start; border-top: 1px solid var(--line); padding-top: 20px; }
+.guide-topics h3 { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 1.05rem; letter-spacing: -.02em; }
+.guide-topics h3 .icon { color: var(--orange); }
+.guide-topics p { margin-bottom: 15px; }
+.guide-topics a { margin-top: auto; font-size: .88rem; text-decoration: none; }
+.guide-topics a .icon { width: 1em; height: 1em; vertical-align: middle; }
 .session-banner, .try-bar, .resources { padding: 20px 25px; border-radius: 12px; gap: 12px; font-size: .88rem; line-height: 1.5; }
 .session-banner { background: #261c14; border: 1px solid #684021; padding-block: 13px; margin-bottom: 22px; color: #ffd8b3; flex-wrap: wrap; }
 .session-banner a { margin-left: auto; }
@@ -253,6 +266,9 @@ dialog p { color: var(--muted); line-height: 1.5; }
   .connection-state { margin-left: 0; }
   .dashboard { grid-template-columns: minmax(0, 1fr); }
   .dashboard-side { position: static; }
+  .integration-guide { margin-block: 28px 20px; }
+  .guide-topics { grid-template-columns: minmax(0, 1fr); margin-top: 18px; gap: 18px; }
+  .guide-topics section { padding-top: 16px; }
   .players .icon { width: 27px; }
   .resources, .try-bar { flex-wrap: wrap; }
   .resources > div, .try-bar > span { flex-basis: 100%; }
