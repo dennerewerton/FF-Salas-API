@@ -25,6 +25,10 @@ const assets = new Map([
   ['/demo.js', ['demo.js', 'text/javascript; charset=utf-8']],
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
   ['/arena.jpg', ['arena.jpg', 'image/jpeg']],
+  ['/capa.webp', ['capa.webp', 'image/webp']],
+  ['/lobbito.svg', ['lobbito.svg', 'image/svg+xml']],
+  ['/manrope.woff2', ['manrope.woff2', 'font/woff2']],
+  ['/barlow-condensed.woff2', ['barlow-condensed.woff2', 'font/woff2']],
 ]);
 
 const errorMessages = {
@@ -40,8 +44,8 @@ const errorMessages = {
   concurrency_limit: 'Sua conta já atingiu o limite de salas simultâneas.',
   capacity_unavailable: 'A Lobbito está temporariamente sem capacidade para criar salas. Tente novamente em instantes.',
   creation_failed: 'A Lobbito confirmou que a sala não pôde ser criada. Você pode enviar um novo pedido.',
-  request_received: 'A Arena encontrou uma sala para o protocolo. Clique em Verificar pedido para acompanhar.',
-  request_abandoned: 'A Arena confirmou que o pedido anterior foi encerrado sem criar sala.',
+  request_received: 'A Lobbito encontrou uma sala para o protocolo. Clique em Verificar pedido para acompanhar.',
+  request_abandoned: 'A Lobbito confirmou que o pedido anterior foi encerrado sem criar sala.',
   idempotency_conflict: 'A Lobbito detectou um conflito neste pedido de criação.',
 };
 
@@ -232,7 +236,7 @@ function rememberRoom(session, room) {
 }
 
 function mergeReceivedResult(room, webhookRoom) {
-  if (!webhookRoom || room.result?.status === 'CONFIRMED') return room;
+  if (!webhookRoom || ['CONFIRMED', 'DRAW'].includes(room.result?.status)) return room;
   if (room.result?.status === 'PENDING' && webhookRoom.result.status === 'PENDING') return room;
   return { ...room, status: webhookRoom.status, password: null, result: webhookRoom.result };
 }
@@ -293,7 +297,7 @@ async function sendAttempt(fetchApi, session, attempt, response, syncAttempt) {
     if (!room) throw invalidResponse(true);
     assignRoom(attempt, room);
     syncAttempt(session, attempt);
-    json(response, status, { room });
+    json(response, room.status === 'UNKNOWN' ? 202 : status, { room });
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
     if (error.room) assignRoom(attempt, error.room);
@@ -479,7 +483,7 @@ export function createServer({ fetchApi = globalThis.fetch, secureCookies = fals
             if (!knownId && error instanceof HttpError && error.code === 'not_found') {
               attempt.canClose = true;
               throw new HttpError(409, 'request_unconfirmed',
-                'A Arena ainda não encontrou uma sala para este protocolo. Você pode verificar de novo ou encerrar o pedido.');
+                'A Lobbito ainda não encontrou uma sala para este protocolo. Você pode verificar de novo ou encerrar o pedido.');
             }
             throw error;
           } finally {

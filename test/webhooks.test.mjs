@@ -21,7 +21,7 @@ function sign(raw, secret = alphaSecret, clock = start) {
 }
 
 function resultEvent(id, at, status = 'CONFIRMED', options = {}) {
-  const type = status === 'CONFIRMED' ? 'room.finished' : 'room.result_pending';
+  const type = status === 'PENDING' ? 'room.result_pending' : 'room.finished';
   return { id, type, createdAt: new Date(at).toISOString(), data: {
     id: roomId, status: 'FINISHED',
     result: { status, source: 'AUTO', winner: 'A' },
@@ -81,6 +81,27 @@ test('ignora tipos irrelevantes e recusa formatos reconhecidos sem um resultado 
   assert.equal(store.getRoom(alpha, roomId), null);
 });
 
+test('aceita empate definitivo sem vencedor e recusa eventos incompatíveis', async (t) => {
+  const { store, receive } = await memory(t);
+  const result = { status: 'DRAW', draw: true };
+  const event = resultEvent('evt_empate', start, 'DRAW', { mode: '2x2', result });
+  for (const data of [
+    { result: { status: 'DRAW' } }, { result: { ...result, draw: false } },
+    { result: { ...result, winner: 'A' } }, { result: { ...result, winnerTeamId: 1 } },
+    { result: { ...result, status: 'CONFIRMED', winner: 'A' } }, { mode: 'br-duo' },
+  ]) {
+    assert.throws(() => receive({ ...event, data: { ...event.data, ...data } }), { code: 'invalid_webhook_payload' });
+  }
+  assert.throws(() => receive({ ...event, type: 'room.result_pending' }), { code: 'invalid_webhook_payload' });
+  receive(event);
+  receive(event);
+  receive(resultEvent('evt_pendente', start + 5000, 'PENDING'));
+  assert.equal(store.list(alpha).length, 1);
+  assert.deepEqual(store.getRoom(alpha, roomId).result, {
+    ...result, source: null, winner: null, winnerTeamId: null, players: [], teams: [],
+  });
+});
+
 test('deduplica por conta e atualiza o estado de recebimento sem misturar tenants', async (t) => {
   const { store, receive, advance } = await memory(t);
   const health = { id: 'evt_health', type: 'webhook.test', createdAt: new Date(start).toISOString(), data: { message: 'Funcionando' } };
@@ -111,18 +132,18 @@ test('deduplica por conta e atualiza o estado de recebimento sem misturar tenant
 test('usa a ordem do provedor com desempate estável e protege um confirmado de pendências tardias', async (t) => {
   const { store, receive, advance } = await memory(t);
   receive(resultEvent('evt_pendente', start + 2000, 'PENDING', {
-    result: { status: 'PENDING', winner: 'B', careerSignal: { winner: 'B', players: [{ kills: 5 }] } },
+    result: { status: 'PENDING', winner: 'B', extraMetadata: { winner: 'B', players: [{ kills: 5 }] } },
   }));
   assert.equal(store.getRoom(alpha, roomId).result.winner, null);
   advance(1000);
   receive(resultEvent('evt_confirmado', start + 1000, 'CONFIRMED', {
-    result: { status: 'CONFIRMED', winnerTeamId: 16, players: [{ accountId: 123, kills: 0 }], evidence: 'NATIVE_MATCH' },
+    result: { status: 'CONFIRMED', winnerTeamId: 16, players: [{ accountId: 123, kills: 0 }], extraField: 'PRIVATE_TEST' },
   }));
   assert.deepEqual(store.getRoom(alpha, roomId).result.players, [
     { accountId: '123', teamId: null, kills: 0, deaths: null, damage: null },
   ]);
   assert.equal(store.getRoom(alpha, roomId).result.winnerTeamId, '16');
-  assert.doesNotMatch(JSON.stringify(store.list(alpha)), /NATIVE_MATCH|careerSignal/);
+  assert.doesNotMatch(JSON.stringify(store.list(alpha)), /PRIVATE_TEST|extraMetadata/);
   advance(1000);
   receive(resultEvent('evt_pendente_tarde', start + 5000, 'PENDING'));
   assert.equal(store.getRoom(alpha, roomId).result.winnerTeamId, '16');

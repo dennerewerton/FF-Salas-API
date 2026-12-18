@@ -256,7 +256,7 @@ test('oferece catálogo e histórico sem vazar campos e acompanha uma criação 
     if (url.pathname === `/v1/rooms/${readyRoom.id}`) return api(readyRoom);
     assert.equal(url.searchParams.get('cursor'), 'a&b=5');
     assert.equal(url.searchParams.get('limit'), '20');
-    return api({ data: [readyRoom, { ...readyRoom, id: 'room_unrecognized', status: 'internal_worker_state' }], hasMore: true, nextCursor: 'seguinte' });
+    return api({ data: [readyRoom, { ...readyRoom, id: 'room_unrecognized', status: 'UNRECOGNIZED_STATE' }], hasMore: true, nextCursor: 'seguinte' });
   });
   const { cookie } = await login();
   const modes = (await request('/api/modes', { cookie })).data.modes;
@@ -283,9 +283,31 @@ test('oferece catálogo e histórico sem vazar campos e acompanha uma criação 
   const rooms = (await request('/api/rooms?cursor=a%26b%3D5', { cookie })).data;
   assert.deepEqual(rooms.data[0], { ...room, password: null });
   assert.equal(rooms.data[1].status, 'UNKNOWN');
-  assert.doesNotMatch(JSON.stringify(rooms), /046789|internal_worker_state/);
+  assert.doesNotMatch(JSON.stringify(rooms), /046789|UNRECOGNIZED_STATE/);
   assert.equal(rooms.nextCursor, 'seguinte');
   assert.equal(Object.hasOwn(room, 'sensitiveField'), false);
+});
+
+test('preserva o protocolo enquanto a criação e as verificações retornam um estado desconhecido', async (t) => {
+  let confirmed = false;
+  const { request, login, calls } = await fixture(t, () => api(confirmed ? readyRoom : { ...readyRoom, status: 'NEW_STATE' }));
+  const { cookie } = await login();
+  const create = () => request('/api/rooms', { method: 'POST', cookie, body: { mode: '2x2' } });
+  const verify = () => request('/api/retry', { method: 'POST', cookie });
+  const attempt = async () => (await request('/api/session', { cookie })).data.attempt;
+  assert.equal((await create()).status, 202);
+  const { protocol, room } = await attempt();
+  assert.ok(protocol);
+  assert.equal(room.status, 'UNKNOWN');
+  assert.equal(room.password, null);
+  assert.equal((await verify()).status, 202);
+  assert.equal((await request('/api/rooms/' + room.id, { cookie })).data.status, 'UNKNOWN');
+  assert.equal((await attempt()).protocol, protocol);
+  assert.equal((await create()).status, 409);
+  confirmed = true;
+  assert.equal((await verify()).status, 200);
+  assert.equal((await attempt()).pending, false);
+  assert.equal(calls.filter(call => call.method === 'POST').length, 1);
 });
 
 test('retoma timeout e limite transitório com a mesma chave e a mesma configuração', async (t) => {
@@ -461,9 +483,9 @@ test('consulta a conferência da própria sala e sanitiza os detalhes de bloquei
   let failures = 0;
   const checkedAt = '2026-11-26T22:30:00.000Z';
   const invalidValidation = {
-    status: 'INVALID', checkedAt, internalCapture: 'DADO_INTERNO',
+    status: 'INVALID', checkedAt, extraMetadata: 'DADO_INTERNO',
     violations: [
-      { accountId: '00123456', characterId: 202, characterName: 'Personagem B', reason: 'NOT_ALLOWED', capture: 'DADO_INTERNO' },
+      { accountId: '00123456', characterId: 202, characterName: 'Personagem B', reason: 'NOT_ALLOWED', extraField: 'DADO_INTERNO' },
       { accountId: 654321, reason: 'UNKNOWN_CHARACTER' },
       { accountId: 654321, reason: 'DADO_INTERNO' },
       { accountId: 'DADO_INTERNO', reason: 'NOT_ALLOWED' },
@@ -620,11 +642,31 @@ test('mantém a ação aceita sem consulta disponível e não repete ação de e
   assert.deepEqual(calls.slice(1).map(({ method }) => method), ['POST', 'GET', 'POST']);
 });
 
+test('acompanha Contra Squad sem inscrições e mantém empate no histórico e na consulta mesmo com webhook pendente', async (t) => {
+  const room = { ...readyRoom, status: 'FINISHED', result: { status: 'DRAW', draw: true, source: 'AUTO', extraField: 42 } };
+  const { request, login } = await fixture(t, (url, input) => {
+    if (input.method === 'POST') {
+      assert.deepEqual(JSON.parse(input.body), { mode: '2x2', autoResult: true });
+      return api(readyRoom, 201);
+    }
+    return url.pathname === '/v1/rooms' ? api({ data: [room] }) : api(room);
+  }, { webhooks: { close() {}, getRoom: () => ({ status: 'FINISHED', result: { status: 'PENDING' } }) } });
+  const { cookie } = await login();
+  const created = await request('/api/rooms', { method: 'POST', cookie, body: { mode: '2x2', autoResult: true } });
+  assert.equal(created.status, 201);
+  const history = (await request('/api/rooms', { cookie })).data.data;
+  const details = (await request('/api/rooms/' + room.id, { cookie })).data;
+  assert.deepEqual(history[0].result, {
+    status: 'DRAW', draw: true, source: 'AUTO', winner: null, winnerTeamId: null, players: [], teams: [],
+  });
+  assert.deepEqual(details.result, history[0].result);
+});
+
 test('exibe somente resultados confirmados da conta e preserva zeros e dados ausentes', async (t) => {
   const cs = {
     ...readyRoom, status: 'FINISHED', autoResult: true,
     result: {
-      status: 'CONFIRMED', source: 'AUTO', winner: 'A', matchId: 'interno', evidence: 'NATIVE_MATCH',
+      status: 'CONFIRMED', source: 'AUTO', winner: 'A', extraId: 'interno', extraField: 'PRIVATE_TEST',
       stats: {
         123456: { kills: 0, deaths: 2, damage: 0, privateField: 'interno' },
         987654: { kills: 2, team: 'A' },
@@ -634,14 +676,14 @@ test('exibe somente resultados confirmados da conta e preserva zeros e dados aus
   const br = {
     ...readyRoom, id: 'room_royale', mode: 'br-duo', status: 'FINISHED', autoResult: true,
     result: {
-      status: 'CONFIRMED', source: 'AUTO', winnerTeamId: 7, careerSignal: 'interno',
+      status: 'CONFIRMED', source: 'AUTO', winnerTeamId: 7, extraMetadata: 'interno',
       players: [{ accountId: '000009', teamId: 7, kills: 0 }, { accountId: 543210, teamId: 8, kills: 1, damage: 220.5 }],
       teams: [{ teamId: 7, placement: 1 }, { teamId: 8, place: 2 }],
     },
   };
   const waiting = {
     ...readyRoom, id: 'room_conferencia', status: 'FINISHED', autoResult: false,
-    result: { ...cs.result, status: 'PENDING', careerSignal: { winner: 'B', players: [{ kills: 10 }] } },
+    result: { ...cs.result, status: 'PENDING', extraMetadata: { winner: 'B', players: [{ kills: 10 }] } },
   };
   const { request, login } = await fixture(t, (url, input) => {
     const listed = url.pathname === '/v1/rooms';
@@ -674,7 +716,7 @@ test('exibe somente resultados confirmados da conta e preserva zeros e dados aus
   });
   assert.equal(third.autoResult, false);
   assert.deepEqual(third.result, { status: 'PENDING', source: null, winner: null, winnerTeamId: null, players: [], teams: [] });
-  assert.doesNotMatch(JSON.stringify(list.data), /careerSignal|NATIVE_MATCH|interno|matchId/);
+  assert.doesNotMatch(JSON.stringify(list.data), /extraMetadata|PRIVATE_TEST|interno|extraId/);
   const matchPath = `/api/rooms/${cs.id}`;
   assert.deepEqual((await request(matchPath, { cookie: primary.cookie })).data, first);
   assert.equal((await request(matchPath, { cookie: secondary.cookie })).status, 404);
@@ -766,7 +808,7 @@ test('recupera o protocolo em outro processo sem guardar chave, configuração o
   }
 });
 
-test('só encerra o pedido local quando a Arena bloqueia o protocolo sem sala', async (t) => {
+test('só encerra o pedido local quando a Lobbito bloqueia o protocolo sem sala', async (t) => {
   const { openAttempts } = await import('../lib/attempts.mjs');
   const attempts = openAttempts(), protocol = 'd285d7b0-c120-46d0-84b1-cf9571d44da1';
   attempts.begin(accountData.id, protocol);

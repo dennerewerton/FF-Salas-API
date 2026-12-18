@@ -1,4 +1,7 @@
-import { createDemoApi, presets } from './demo.js';
+'use strict';
+
+const { createDemoApi, presets } = globalThis.LobbitoDemo;
+const offline = location.protocol === 'file:';
 
 const byId = (id) => document.getElementById(id);
 const roomForm = byId('room-form');
@@ -14,6 +17,7 @@ const formatDetails = {
 const defaultModes = Object.entries(formatDetails).map(([id, [label, teamSize]]) => ({ id, label, teamSize, maps: [defaultMap] }));
 const statusInfo = {
   CREATING: ['Em criação', 'pending', 'Aguarde a confirmação da API.'],
+  UNKNOWN: ['Aguardando confirmação', 'pending', 'A Lobbito ainda não confirmou o estado da sala. Aguarde a atualização deste pedido.'],
   CREATION_UNKNOWN: ['Em conferência', 'pending', 'A API está conferindo se a sala foi criada.'],
   WAITING_PLAYERS: ['Aguardando jogadores', 'ready', 'Compartilhe o ID e a senha com os jogadores.'],
   IN_PROGRESS: ['Em andamento', 'ready', 'A partida começou. Acompanhe o resultado abaixo.'],
@@ -54,6 +58,7 @@ let inboxLoading = false;
 let inboxState;
 let demo;
 let profileBusy = false;
+let returnView = 'nova-sala';
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -96,6 +101,7 @@ function modeLabel(id) {
 
 async function api(path, { method = 'GET', body } = {}) {
   if (demo) return demo(path, { method, body });
+  if (offline) throw new Error('A demonstração local não faz chamadas externas.');
   const response = await fetch(`/api${path}`, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -217,8 +223,9 @@ function renderCharacterSelection() {
 
 function renderCharacterPicker() {
   byId('character-picker').hidden = characters.length === 0 || loadingModes;
-  byId('retry-character-catalog').hidden = !connected || loadingModes || characters.length > 0;
-  const message = !connected ? 'Conecte sua chave da Lobbito para carregar o catálogo.'
+  byId('retry-character-catalog').hidden = Boolean(demo) || !connected || loadingModes || characters.length > 0;
+  const message = demo ? 'Conecte sua conta para acessar o catálogo de personagens da Lobbito.'
+    : !connected ? 'Conecte sua chave da Lobbito para carregar o catálogo.'
     : loadingModes ? 'Carregando personagens…'
       : !characters.length ? 'A Lobbito não disponibilizou o catálogo de personagens nesta sessão.' : '';
   notice('character-catalog-message', message);
@@ -252,7 +259,8 @@ function renderPetPicker() {
   byId('pet-picker').hidden = !show;
   byId('pet-rule-types').hidden = !(visual && skills);
   for (const input of byId('pet-rule-types').querySelectorAll('input')) input.checked = petRule === input.value;
-  const message = !connected ? 'Conecte sua chave da Lobbito para carregar o catálogo.'
+  const message = demo ? 'Conecte sua conta para acessar o catálogo de pets da Lobbito.'
+    : !connected ? 'Conecte sua chave da Lobbito para carregar o catálogo.'
     : loadingModes ? 'Carregando o catálogo de pets…'
       : !show ? 'A Lobbito não disponibilizou regras de pets para este modo.' : '';
   notice('pet-catalog-message', message);
@@ -270,49 +278,54 @@ function renderSummary() {
   const isBr = family === 'br';
   const size = mode?.teamSize ?? 0;
   byId('match').hidden = isBr || !mode;
-  for (const id of ['players-a', 'players-b']) byId(id).replaceChildren(...Array.from({ length: size }, () => element('i')));
+  for (const id of ['players-a', 'players-b']) {
+    if (byId(id).childElementCount !== size) {
+      byId(id).replaceChildren(...Array.from({ length: size }, () => byId('player-icon').content.cloneNode(true)));
+    }
+  }
   rows('summary-list', [
-    ['Formato', mode ? `${isBr ? 'BR · ' : ''}${mode.label}` : null],
+    ['Modo', isBr ? 'Battle Royale' : 'Contra Squad'],
+    ['Formato', mode ? mode.label : null],
     ['Mapa', mode ? byId('map').selectedOptions[0]?.text : null],
     ['Jogadores', mode ? (isBr ? `Até ${byId('capacity').value}` : String(size * 2)) : null],
     ['Prazo de entrada', byId('deadline').validity.valid ? `${byId('deadline').value} min` : null],
     ['Senha', byId('room-password').value ? 'Personalizada' : 'Automática'],
+    ['Resultado', byId('auto-result').checked ? 'Acompanhar' : 'Desativado'],
     ...(blockedCharacters.size ? [['Personagens bloqueados', blockedCharacters.size]] : []),
     ...(petSelections[family].pets.size ? [['Visuais de pet bloqueados', petSelections[family].pets.size]] : []),
     ...(petSelections[family].petSkills.size ? [['Habilidades de pet bloqueadas', petSelections[family].petSkills.size]] : []),
   ]);
   const blocked = Boolean(submitting || roomAction || attempt?.pending);
-  byId('create').disabled = blocked || !mode;
+  byId('create').disabled = blocked || !mode || loadingModes;
   byId('create-label').textContent = submitting ? 'Enviando pedido…' : attempt?.pending ? 'Aguardando pedido anterior' : demo ? 'Simular criação' : 'Criar sala';
-  const trackWithoutTeams = isBr || byId('use-teams').checked;
-  byId('auto-result').disabled = !trackWithoutTeams;
-  byId('auto-result-hint').textContent = trackWithoutTeams
-    ? 'O portal exibe o resultado assim que a Lobbito o disponibilizar.'
-    : 'Cadastre os jogadores dos dois times para acompanhar o resultado de Contra Squad.';
+  byId('auto-result-hint').textContent = byId('use-teams').checked
+    ? 'Veja o resultado assim que a Lobbito o disponibilizar.'
+    : 'Sem lista de jogadores, use Iniciar partida aqui no portal para acompanhar o resultado.';
 }
 
 function renderAccount(account) {
   const usage = account?.usage;
   const displayCount = (count) => typeof count === 'number' ? numberFormat.format(count) : '—';
-  rows('account-info', [
+  rows('account-info', demo ? [['Conta', account.name], ['Cota', 'Sem consumo']] : [
     ['Conta', account?.name], ['Plano', account?.plan?.name],
     ['Salas restantes', displayCount(usage?.roomsRemaining)],
     ['Salas ativas', `${displayCount(usage?.activeRooms)} / ${displayCount(usage?.concurrentLimit)}`],
   ]);
-  byId('quota-hint').textContent = usage?.roomsRemaining === 0
+  byId('quota-hint').textContent = demo ? 'Simulação gratuita. Nenhuma sala real será criada.' : usage?.roomsRemaining === 0
     ? 'A conta atingiu a cota de salas. Consulte seu plano na Lobbito.'
     : 'A criação usa a cota de salas da sua conta Lobbito.';
   renderProfileQuota(account?.profileUsage);
 }
 
 function renderProfileQuota(usage) {
-  let text = 'A consulta usa sua franquia de perfis da Lobbito.';
-  if (demo) text = 'Conecte sua chave para consultar perfis reais.';
+  let text = 'Cada consulta bem-sucedida usa uma unidade, mesmo para IDs repetidos.';
+  if (demo) text = 'Qualquer ID válido exibe um perfil fictício, sem consumir cota.';
   else if (usage?.active === false) text = 'A consulta de perfis está indisponível para esta conta.';
   else if (usage?.limit === null && usage?.remaining === null) text = 'Franquia de perfis ilimitada.';
   else if (typeof usage?.remaining === 'number') {
     text = usage.remaining === 1 ? '1 consulta de perfil restante.' : `${numberFormat.format(usage.remaining)} consultas de perfil restantes.`;
   }
+  if (!demo && usage?.remaining > 0) text += ' Consultas repetidas também contam.';
   byId('profile-quota').textContent = text;
 }
 
@@ -358,15 +371,9 @@ function setProfileBusy(busy) {
 async function lookupProfile(event) {
   event.preventDefault();
   if (profileBusy) return;
-  if (demo) {
-    notice('connection-message', 'Saia da demonstração e conecte sua chave para consultar perfis reais.');
-    location.hash = 'conexao';
-    byId('disconnect').focus();
-    return;
-  }
   if (!connected) {
     notice('connection-message', 'Conecte sua chave da Lobbito para consultar perfis.');
-    location.hash = 'conexao';
+    navigate('conexao');
     byId('api-key').focus();
     return;
   }
@@ -392,14 +399,25 @@ async function lookupProfile(event) {
 }
 
 function renderConnection(account) {
-  byId('connection-label').textContent = demo ? 'Demonstração' : connected ? 'API conectada' : 'API desconectada';
+  byId('connection-label').textContent = demo ? 'Demonstração' : connected ? 'API conectada' : 'Conectar API';
+  byId('hero').hidden = connected && !offline;
+  byId('connection-title-label').textContent = connected ? 'Minha conexão' : 'Conectar à Lobbito API';
+  byId('cancel-dialog-info').textContent = demo ? 'A sala simulada será encerrada sem consumir cota.'
+    : 'A sala será fechada e a vaga será liberada. A criação continua contando na sua cota.';
+  byId('demo-banner').hidden = !demo;
+  byId('key-help').hidden = connected;
+  highlightNavigation();
   byId('connection-state').classList.toggle('is-connected', connected);
-  byId('connection-description').textContent = demo ? 'Salas e resultados simulados neste navegador.'
+  byId('connection-description').textContent = demo ? 'Saia da demonstração para conectar sua chave e usar dados reais.'
     : connected ? 'Saldo e uso de salas da sua conta.' : 'Use a chave da sua conta Lobbito.';
   connectionForm.hidden = connected;
-  byId('connected').hidden = !connected;
-  byId('get-key').hidden = connected;
-  byId('start-demo').hidden = connected;
+  byId('connected').hidden = !connected || offline;
+  if (offline) {
+    byId('connection-label').textContent = 'Usar a API';
+    byId('connection-title-label').textContent = 'Como conectar a API';
+    byId('connection-description').textContent = 'Este arquivo abre apenas a demonstração. Para usar uma chave, inicie o servidor com npm start na pasta do projeto e abra http://127.0.0.1:3080 no navegador.';
+  }
+  byId('get-key').hidden = connected && !demo;
   byId('disconnect').textContent = demo ? 'Sair da demonstração' : 'Desconectar';
   byId('disconnect').disabled = Boolean(submitting || attempt?.inFlight);
   byId('refresh-history').disabled = !connected || historyBusy;
@@ -410,7 +428,12 @@ function displayedRoom() {
   return currentRoom ?? attempt?.room;
 }
 
+function isFinal(result) {
+  return result?.status === 'CONFIRMED' || result?.status === 'DRAW';
+}
+
 function resultWinner(result) {
+  if (result?.status === 'DRAW') return 'Empate';
   if (result?.status !== 'CONFIRMED') return null;
   if (result.winner) return `Time ${result.winner}`;
   return result.winnerTeamId ? `Equipe ${result.winnerTeamId}` : null;
@@ -418,7 +441,8 @@ function resultWinner(result) {
 
 function renderMatchResult(room) {
   const result = room?.result;
-  const confirmed = result?.status === 'CONFIRMED';
+  const confirmed = isFinal(result);
+  const draw = result?.status === 'DRAW';
   const pending = result?.status === 'PENDING';
   const finished = room?.status === 'FINISHED';
   const inProgress = room?.status === 'IN_PROGRESS';
@@ -440,7 +464,7 @@ function renderMatchResult(room) {
   const status = byId('match-result-status');
   if (status.textContent !== label) status.textContent = label;
   status.dataset.kind = confirmed ? 'ready' : pending || inProgress ? 'pending' : '';
-  const summary = confirmed ? `${winner ? (battleRoyale ? `Booyah — ${winner}.` : `Vencedor — ${winner}.`) : 'A Lobbito confirmou o resultado.'}${source}`
+  const summary = draw ? 'Empate confirmado.' : confirmed ? `${winner ? (battleRoyale ? `Booyah — ${winner}.` : `Vencedor — ${winner}.`) : 'A Lobbito confirmou o resultado.'}${source}`
     : pending ? 'A Lobbito sinalizou que o resultado precisa de conferência.'
       : room.autoResult === false ? 'O acompanhamento automático estava desativado para esta sala.'
         : finished ? 'A Lobbito ainda não disponibilizou um resultado.' : 'O portal acompanha a partida e atualiza esta área quando houver um resultado.';
@@ -502,7 +526,9 @@ function showResult() {
   const result = byId('result');
   const needsRecovery = attempt?.pending && !attempt.room;
   const viewingAttempt = !currentRoom || room?.id === attempt?.room?.id;
+  for (const button of byId('history-rows').querySelectorAll('button')) button.disabled = Boolean(checking || roomAction || submitting);
   result.hidden = !room && !attempt?.pending && !attempt?.error;
+  if (offline) byId('hero').hidden = !result.hidden;
   renderMatchResult(room);
   renderCharacterValidation(room);
   if (result.hidden) return;
@@ -546,7 +572,11 @@ function showResult() {
 function resetSession(message = '') {
   sessionVersion += 1;
   connected = false;
+  roomForm.reset();
+  family = 'cs';
+  mode = defaultModes[1];
   catalog = defaultModes;
+  notice('catalog-message', '');
   characters = [];
   petCatalogs = {};
   petRule = 'pets';
@@ -554,10 +584,8 @@ function resetSession(message = '') {
     selection.pets.clear();
     selection.petSkills.clear();
   }
-  byId('pet-search').value = '';
   loadingModes = false;
   blockedCharacters.clear();
-  byId('character-search').value = '';
   attempt = undefined;
   currentRoom = undefined;
   submitting = false;
@@ -571,7 +599,11 @@ function resetSession(message = '') {
   inboxLoading = false;
   setProfileBusy(false);
   renderProfile();
-  byId('player-uid').value = '';
+  for (const id of ['api-key', 'player-uid', 'inbox-url']) byId(id).value = '';
+  for (const details of roomForm.querySelectorAll('details')) details.open = false;
+  byId('team-fields').hidden = true;
+  for (const id of ['inbox-status', 'result-title', 'result-details', 'match-team-rows', 'match-player-rows',
+    'character-check-violations', 'match-result-summary']) byId(id).replaceChildren();
   notice('profile-message', '');
   clearTimeout(inboxTimer);
   clearTimeout(pollTimer);
@@ -584,6 +616,7 @@ function resetSession(message = '') {
   notice('form-message', '');
   notice('room-action-message', '');
   notice('connection-message', message, message ? 'error' : '');
+  if (message) navigate('conexao');
 }
 
 function handleAuth(error, version) {
@@ -609,6 +642,7 @@ async function loadModes() {
   if (loadingModes || !connected) return;
   const version = sessionVersion;
   loadingModes = true;
+  notice('catalog-message', '');
   renderCharacterPicker();
   renderPetPicker();
   try {
@@ -621,7 +655,7 @@ async function loadModes() {
     petCatalogs = data.petCatalogs ?? {};
     renderModes();
   } catch (error) {
-    if (!handleAuth(error, version)) notice('connection-message', 'Não foi possível atualizar o catálogo de mapas. O portal oferece o mapa padrão.', 'error');
+    if (!handleAuth(error, version)) notice('catalog-message', 'Não foi possível atualizar o catálogo. Confira o mapa e as regras antes de criar a sala.', 'error');
   } finally {
     if (version === sessionVersion) {
       loadingModes = false;
@@ -640,9 +674,10 @@ function schedulePoll(delay) {
   }
   const room = attempt?.pending && attempt.room?.id ? attempt.room : displayedRoom();
   if (!room?.id) return;
-  const intervals = { CREATING: 10000, CREATION_UNKNOWN: 10000, WAITING_PLAYERS: 10000, IN_PROGRESS: 15000 };
+  const intervals = { UNKNOWN: 10000, CREATING: 10000, CREATION_UNKNOWN: 10000, WAITING_PLAYERS: 10000, IN_PROGRESS: 15000 };
   const interval = intervals[room.status] ?? (room.result?.status === 'PENDING' ? 30000 : null);
-  if (interval) pollTimer = setTimeout(() => void checkRoom(room.id, true), delay ?? interval);
+  if (demo && room.status === 'WAITING_PLAYERS') return;
+  if (interval) pollTimer = setTimeout(() => void checkRoom(room.id, true), delay ?? (demo ? 1100 : interval));
 }
 
 function updateAttempt(value) {
@@ -727,12 +762,12 @@ function formPayload() {
     if (new Set(ids).size !== ids.length) throw new Error('Cada ID de jogador deve aparecer uma única vez.');
     payload.autoStart = byId('auto-start').checked;
   }
-  if (isBr || payload.teams) payload.autoResult = byId('auto-result').checked;
+  payload.autoResult = byId('auto-result').checked;
   return payload;
 }
 
 function isPending(room) {
-  return room.status === 'CREATING' || room.status === 'CREATION_UNKNOWN';
+  return ['CREATING', 'CREATION_UNKNOWN', 'UNKNOWN'].includes(room.status);
 }
 
 async function sendRoom(payload, retry = false) {
@@ -745,7 +780,7 @@ async function sendRoom(payload, retry = false) {
   updateAttempt({ pending: true, inFlight: true });
   clearTimeout(pollTimer);
   notice('form-message', '');
-  if (matchMedia('(max-width: 640px)').matches) byId('result').scrollIntoView({ block: 'nearest' });
+  if (!retry) focusRoom();
   try {
     const { room } = await api(retry ? '/retry' : '/rooms', { method: 'POST', body: payload });
     if (version !== sessionVersion) return;
@@ -804,22 +839,25 @@ async function checkRoom(id, background = false) {
   try {
     const room = await api(`/rooms/${encodeURIComponent(id)}`);
     if (version !== sessionVersion) return;
+    if (!background) notice('room-action-message', '');
     const previous = attempt?.room?.id === id ? attempt.room : displayedRoom()?.id === id ? displayedRoom() : undefined;
     const wasPending = previous && isPending(previous);
     applyRoom(room, !background);
     if (!background) {
       notice('form-message', '');
-      byId('result').scrollIntoView({ block: 'nearest' });
+      notice('history-message', '');
+      focusRoom();
     }
     if (previous && previous.status !== room.status && (wasPending || ['CANCELLED', 'FINISHED', 'FAILED'].includes(room.status))) {
       void refreshAccount();
       void loadHistory();
+      if (demo && room.status === 'FINISHED') void loadInbox();
     }
   } catch (error) {
     if (handleAuth(error, version)) return;
     const message = serverMessage(error);
-    if (background || currentRoom?.id === id || attempt?.room?.id === id) notice('form-message', message, 'error');
-    else notice('history-message', message, 'error');
+    const inHistory = !background && currentView() === 'historico';
+    notice(inHistory ? 'history-message' : 'room-action-message', message, 'error');
     delay = Math.max(10000, error.retryAfter * 1000 || 0);
   } finally {
     if (version === sessionVersion) {
@@ -847,7 +885,7 @@ async function manageRoom(action, id) {
     needsRefresh = !room || room.status === 'WAITING_PLAYERS';
     const confirmed = action === 'cancel' && room?.status === 'CANCELLED' ? 'Sala cancelada.'
       : action === 'start' && (room?.status === 'IN_PROGRESS' || room?.status === 'FINISHED') ? 'Início confirmado pela Lobbito.' : '';
-    notice('room-action-message', confirmed || 'Solicitação aceita pela Lobbito. Acompanhe o estado da sala.');
+    notice('room-action-message', demo ? '' : confirmed || 'Solicitação aceita pela Lobbito. Acompanhe o estado da sala.');
     void refreshAccount();
     void loadHistory();
   } catch (error) {
@@ -865,6 +903,12 @@ async function manageRoom(action, id) {
       else schedulePoll();
     }
   }
+}
+
+function labelCells(row, bodyId) {
+  const headings = byId(bodyId).closest('table').tHead.rows[0].cells;
+  for (const cell of row.cells) cell.dataset.label = headings[cell.cellIndex].textContent;
+  return row;
 }
 
 function renderHistory() {
@@ -886,12 +930,13 @@ function renderHistory() {
     const action = element('td');
     const button = element('button', 'Ver sala', 'button secondary');
     button.type = 'button';
+    button.disabled = Boolean(checking || roomAction || submitting);
     button.setAttribute('aria-label', `Ver sala ${room.name || room.roomId || room.id}`);
     button.addEventListener('click', () => void checkRoom(room.id));
     action.append(button);
     const outcome = resultWinner(room.result) ?? (room.result?.status === 'CONFIRMED' ? 'Confirmado' : room.result?.status === 'PENDING' ? 'Pendente' : '—');
     row.append(element('td', room.name || room.roomId || room.id), element('td', modeLabel(room.mode)), statusCell, element('td', outcome), element('td', date(room.createdAt)), action);
-    return row;
+    return labelCells(row, 'history-rows');
   }));
 }
 
@@ -926,7 +971,7 @@ function inboxOutcome(room) {
 function renderInbox() {
   const list = inboxState?.data ?? [];
   byId('refresh-inbox').disabled = !connected || inboxLoading;
-  byId('inbox-connection').hidden = !inboxState;
+  byId('inbox-connection').hidden = !inboxState || Boolean(demo);
   byId('inbox-table').hidden = list.length === 0;
   if (inboxState) {
     rows('inbox-status', [
@@ -953,13 +998,13 @@ function renderInbox() {
     button.type = 'button';
     button.addEventListener('click', () => {
       applyRoom(room, true);
-      byId('result').scrollIntoView({ block: 'nearest' });
+      focusRoom();
       schedulePoll();
     });
     action.append(button);
     row.append(element('td', room.name || room.roomId || room.id), element('td', modeLabel(room.mode)),
       element('td', inboxOutcome(room)), element('td', date(receivedAt)), action);
-    return row;
+    return labelCells(row, 'inbox-rows');
   }));
 }
 
@@ -978,7 +1023,7 @@ async function loadInbox() {
     if (redraw || byId('inbox-message').dataset.kind === 'error') renderInbox();
     const selected = displayedRoom();
     const received = fresh.data.find(({ room }) => room.id === selected?.id)?.room;
-    if (received && selected.result?.status !== 'CONFIRMED' && (received.result?.status === 'CONFIRMED' || selected.result?.status !== 'PENDING')) {
+    if (received && !isFinal(selected.result) && (isFinal(received.result) || selected.result?.status !== 'PENDING')) {
       applyRoom({ ...selected, status: received.status, result: received.result }, false);
       schedulePoll();
     }
@@ -989,13 +1034,16 @@ async function loadInbox() {
     if (version === sessionVersion) {
       inboxLoading = false;
       byId('refresh-inbox').disabled = false;
-      if (inboxState?.configured) inboxTimer = setTimeout(() => void loadInbox(), delay);
+      if (!demo && inboxState?.configured) inboxTimer = setTimeout(() => void loadInbox(), delay);
     }
   }
 }
 
 roomForm.addEventListener('change', (event) => {
   const input = event.target;
+  if (['family', 'mode', 'maxPlayers'].includes(input.name) || ['deadline', 'rule-gloo', 'rule-headshots'].includes(input.id)) {
+    byId('room-preset').value = '';
+  }
   if (input.name === 'family') {
     family = input.value;
     renderModes();
@@ -1061,7 +1109,8 @@ byId('room-preset').addEventListener('change', (event) => {
 roomForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!connected) {
-    notice('connection-message', 'Conecte sua chave para criar a sala.');
+    notice('connection-message', 'Conecte sua chave para criar a sala. Sua configuração foi mantida.');
+    navigate('conexao');
     byId('api-key').focus();
     return;
   }
@@ -1074,6 +1123,7 @@ roomForm.addEventListener('submit', (event) => {
 });
 connectionForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (offline || connected || byId('connect').disabled) return;
   const key = byId('api-key');
   const connect = byId('connect');
   connect.disabled = true;
@@ -1081,20 +1131,28 @@ connectionForm.addEventListener('submit', async (event) => {
   notice('connection-message', '');
   try {
     const session = await api('/session', { method: 'POST', body: { key: key.value } });
-    key.value = '';
     beginSession(session);
+    navigate(returnView);
   } catch (error) {
     notice('connection-message', serverMessage(error), 'error');
   } finally {
+    key.value = '';
     connect.disabled = false;
     connect.textContent = 'Conectar à API';
   }
 });
-byId('start-demo').addEventListener('click', async () => {
+async function startDemo() {
   if (connected || byId('connect').disabled) return;
+  byId('api-key').value = '';
+  notice('connection-message', '');
   demo = createDemoApi(defaultModes);
   beginSession(await demo('/session'));
-});
+  if (!byId('player-uid').value) byId('player-uid').value = '123456789';
+  if (!offline && currentView() === 'conexao') navigate(returnView);
+  if (currentView() === 'perfis') profileForm.requestSubmit();
+  window.scrollTo(0, 0);
+}
+for (const button of document.querySelectorAll('[data-demo]')) button.addEventListener('click', startDemo);
 byId('disconnect').addEventListener('click', async () => {
   const disconnect = byId('disconnect');
   disconnect.disabled = true;
@@ -1102,8 +1160,6 @@ byId('disconnect').addEventListener('click', async () => {
     await api('/session', { method: 'DELETE' });
     demo = undefined;
     resetSession();
-    byId('room-password').value = '';
-    renderSummary();
     byId('api-key').focus();
   } catch (error) {
     notice('connection-message', serverMessage(error), 'error');
@@ -1184,23 +1240,64 @@ byId('copy-room').addEventListener('click', async () => {
   }
 });
 
-function highlightNavigation() {
-  const section = location.hash.slice(1) || 'nova-sala';
-  document.querySelectorAll('[data-nav]').forEach((link) => {
-    if (link.dataset.nav === section) link.setAttribute('aria-current', 'location');
-    else link.removeAttribute('aria-current');
-  });
+const views = [...document.querySelectorAll('[data-view]')];
+
+function currentView() {
+  return views.find(view => view.id === location.hash.slice(1))?.id ?? 'nova-sala';
 }
-window.addEventListener('hashchange', highlightNavigation);
+
+function highlightNavigation() {
+  const section = currentView();
+  if (section !== 'conexao') returnView = section;
+  for (const view of views) view.hidden = view.id !== section;
+  for (const link of document.querySelectorAll('[data-nav]')) {
+    if (link.dataset.nav === section) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  byId('try-bar').hidden = connected || section === 'nova-sala';
+  byId('try-connect').hidden = section === 'conexao';
+}
+
+function navigate(section) {
+  location.hash = section;
+  highlightNavigation();
+}
+
+function focusRoom() {
+  if (currentView() !== 'nova-sala') navigate('nova-sala');
+  byId('result').focus();
+  byId('result').scrollIntoView({ block: 'start' });
+}
+
+document.querySelector('.skip').addEventListener('click', (event) => {
+  event.preventDefault();
+  byId('conteudo').focus();
+});
+window.addEventListener('hashchange', () => {
+  highlightNavigation();
+  window.scrollTo(0, 0);
+});
 highlightNavigation();
 renderModes();
 renderCharacterPicker();
-byId('connect').disabled = true;
-try {
-  const session = await api('/session');
-  if (session.connected) beginSession(session);
-} catch (error) {
-  notice('connection-message', serverMessage(error), 'error');
-} finally {
-  byId('connect').disabled = false;
+
+async function initialize() {
+  if (offline) {
+    byId('start-demo').hidden = true;
+    byId('sample-link').hidden = false;
+    await startDemo();
+    return;
+  }
+  byId('connect').disabled = true;
+  try {
+    const session = await api('/session');
+    if (session.connected) beginSession(session);
+  } catch (error) {
+    notice('connection-message', serverMessage(error), 'error');
+  } finally {
+    byId('api-key').disabled = false;
+    byId('connect').disabled = false;
+  }
 }
+
+void initialize();
